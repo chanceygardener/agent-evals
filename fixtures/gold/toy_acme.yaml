@@ -1,0 +1,48 @@
+# Toy gold graph for pipeline smoke tests: a small corporate-risk
+# story around Acme Industrial. One node carries a canonical anchor
+# (LEI) to exercise the anchor-matching safeguard; two edges carry
+# bi-temporal validity windows (epoch milliseconds).
+version: 1
+graph_id: gold__toy_acme
+description: >-
+  Acme Industrial acquires Beta Corp, breaches a loan covenant, and
+  receives a default notice from First Lender Bank.
+nodes:
+  - id: acme
+    label: Acme Industrial
+    anchor_id: lei:5493001KJTIIGC8Y1R12
+  - id: beta_corp
+    label: Beta Corp
+  - id: first_lender
+    label: First Lender Bank
+  - id: covenant
+    label: Leverage Covenant
+  - id: default_notice
+    label: Notice of Default
+  - id: cfo_dana
+    label: Dana Reyes (CFO)
+edges:
+  - source: acme
+    target: beta_corp
+    relation: acquired
+    valid_at_ms: 1735689600000 # 2025-01-01T00:00:00Z
+  - source: acme
+    target: first_lender
+    relation: borrows from
+  - source: first_lender
+    target: covenant
+    relation: imposes
+  - source: acme
+    target: covenant
+    relation: breached
+    valid_at_ms: 1743465600000 # 2025-04-01T00:00:00Z
+  - source: first_lender
+    target: default_notice
+    relation: issued
+    valid_at_ms: 1746057600000 # 2025-05-01T00:00:00Z
+  - source: default_notice
+    target: acme
+    relation: addressed to
+  - source: cfo_dana
+    target: acme
+    relation: chief financial officer of
