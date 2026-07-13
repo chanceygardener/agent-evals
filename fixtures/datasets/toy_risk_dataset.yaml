@@ -1,0 +1,56 @@
+# Toy risk-detection benchmark: two cases shaped as kgrisk
+# RiskAnalysisInput payloads. metadata.pair_key names the candidate
+# graph (group_id) each case exercises, so `kgeval report` can join
+# these extrinsic scores against that graph's intrinsic scores.
+name: toy-risk
+description: >-
+  Two-item smoke benchmark for the kg-grounded vs vector-only
+  risk-analysis ablation.
+items:
+  - item_id: covenant-breach
+    input:
+      documents:
+        - doc_id: notice-1
+          title: Notice of Default
+          content: >-
+            First Lender Bank hereby notifies Acme Industrial that the
+            leverage covenant under the 2024 credit agreement was
+            breached as of April 2025 following the Beta Corp
+            acquisition. Remediation is required within 30 days.
+          media_type: notice
+      guidelines:
+        domain: credit-covenant-monitoring
+        guideline_items:
+          - flag any covenant breach and its remediation deadline
+          - flag acquisitions that increase leverage
+        severity_levels: [low, medium, high, critical]
+      question: What covenant risks does Acme Industrial face?
+    expected_output:
+      overall_severity: high
+      findings:
+        - guideline_refs: ['0']
+          severity: high
+        - guideline_refs: ['1']
+          severity: medium
+    metadata:
+      pair_key: ground_truth
+  - item_id: no-risk-baseline
+    input:
+      documents:
+        - doc_id: memo-1
+          title: Routine Facilities Memo
+          content: >-
+            Facilities reports that the parking lot resurfacing at the
+            Acme Industrial headquarters completed on schedule and
+            under budget. No further action required.
+      guidelines:
+        domain: credit-covenant-monitoring
+        guideline_items:
+          - flag any covenant breach and its remediation deadline
+          - flag acquisitions that increase leverage
+        severity_levels: [low, medium, high, critical]
+    expected_output:
+      overall_severity: low
+      findings: []
+    metadata:
+      pair_key: ground_truth

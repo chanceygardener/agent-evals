@@ -1,8 +1,7 @@
 """kgeval CLI entrypoint.
 
-Commands land incrementally with their subsystems: compare, ingest,
-retrieve, perturb, and targets are live; dataset, ablate, and report
-follow.
+The full experiment loop: ingest -> compare/perturb (intrinsic) ->
+dataset push -> ablate (extrinsic) -> report (correlation).
 """
 
 import asyncio
@@ -14,13 +13,24 @@ from rich.table import Table
 
 import kgeval
 from kgeval.config import load_kgeval_config
+from kgeval.datasets.definitions import load_dataset_definition
+from kgeval.datasets.langfuse_datasets import (
+    push_dataset,
+    require_langfuse_client,
+)
+from kgeval.experiments.ablate import AblationReport, run_ablation
 from kgeval.experiments.compare import ComparisonReport, run_comparison
 from kgeval.experiments.perturb import (
     SelfConsistencyReport,
     run_self_consistency,
 )
+from kgeval.experiments.report import RunReport, build_run_report
 from kgeval.targets.loading import installed_target_names, resolve_target
-from kgeval.targets.protocol import SupportsIngest, SupportsRetrieve
+from kgeval.targets.protocol import (
+    SupportsIngest,
+    SupportsRetrieve,
+    SupportsRun,
+)
 from kgeval.tracing import flush_traces
 
 app = typer.Typer(
@@ -31,6 +41,8 @@ app = typer.Typer(
 )
 targets_app = typer.Typer(help='Inspect registered eval targets.')
 app.add_typer(targets_app, name='targets')
+dataset_app = typer.Typer(help='Manage Langfuse benchmark datasets.')
+app.add_typer(dataset_app, name='dataset')
 console = Console()
 
 
@@ -259,3 +271,134 @@ def _print_comparison(report: ComparisonReport) -> None:
         f'/{report.scores.candidate_edges} candidate'
         f' ({report.scores.gold_edges} gold)'
     )
+
+
+@dataset_app.command(name='push')
+def dataset_push(
+    file: Path = typer.Option(
+        ..., exists=True, dir_okay=False, help='dataset YAML path'
+    ),
+) -> None:
+    """Push a dataset definition to Langfuse."""
+    definition = load_dataset_definition(file)
+    push_dataset(definition)
+    console.print(
+        f'pushed dataset {definition.name!r} ({len(definition.items)} items)'
+    )
+
+
+@dataset_app.command(name='list')
+def dataset_list() -> None:
+    """List datasets known to Langfuse."""
+    client = require_langfuse_client()
+    response = client.api.datasets.list(page=1, limit=50)
+    for dataset in response.data:
+        console.print(
+            f'{dataset.name}  ({dataset.description or "no description"})'
+        )
+
+
+@app.command()
+def ablate(
+    target: str = typer.Option(
+        ..., help='entry-point name or module:factory spec'
+    ),
+    dataset: str = typer.Option(..., help='Langfuse dataset name'),
+    conditions: str = typer.Option(
+        None,
+        help='comma-separated condition names '
+        '(default: all the target declares)',
+    ),
+    run_id: str = typer.Option(
+        ..., help='experiment run id joining ablate and report'
+    ),
+) -> None:
+    """Benchmark every condition of a target over a dataset."""
+    resolved = _require_capability(resolve_target(target), SupportsRun, 'run')
+    condition_names = (
+        [name.strip() for name in conditions.split(',')]
+        if conditions
+        else list(resolved.conditions)
+    )
+    report = asyncio.run(
+        run_ablation(resolved, dataset, condition_names, run_id)
+    )
+    _print_ablation(report)
+    flush_traces()
+
+
+def _print_ablation(report: AblationReport) -> None:
+    metric_names = sorted(
+        {
+            name
+            for condition in report.conditions
+            for name in condition.mean_scores
+        }
+    )
+    table = Table(
+        title=(
+            f'ablation {report.experiment_run_id!r} '
+            f'on {report.dataset_name!r} (means)'
+        )
+    )
+    table.add_column('metric')
+    for condition in report.conditions:
+        table.add_column(condition.condition, justify='right')
+    if report.deltas:
+        table.add_column('delta', justify='right')
+    for name in metric_names:
+        row = [name] + [
+            f'{condition.mean_scores.get(name, float("nan")):.3f}'
+            for condition in report.conditions
+        ]
+        if report.deltas:
+            row.append(f'{report.deltas.get(name, float("nan")):+.3f}')
+        table.add_row(*row)
+    console.print(table)
+
+
+@app.command()
+def report(
+    run_id: str = typer.Option(
+        ..., help='experiment run id used in compare/perturb/ablate'
+    ),
+) -> None:
+    """Correlate intrinsic and extrinsic scores for one run."""
+    _print_run_report(build_run_report(run_id))
+
+
+def _print_run_report(run_report: RunReport) -> None:
+    for title, means in (
+        ('intrinsic means', run_report.intrinsic_means),
+        ('extrinsic means', run_report.extrinsic_means),
+    ):
+        if not means:
+            console.print(f'{title}: (none)')
+            continue
+        table = Table(title=f'{title} ({run_report.experiment_run_id})')
+        table.add_column('metric')
+        table.add_column('mean', justify='right')
+        for name, value in means.items():
+            table.add_row(name, f'{value:.3f}')
+        console.print(table)
+    if not run_report.correlations:
+        console.print(
+            'no intrinsic/extrinsic pairs shared enough pair_keys '
+            'to correlate (need 3+ joined observations)'
+        )
+        return
+    table = Table(title='intrinsic vs extrinsic correlation')
+    table.add_column('intrinsic')
+    table.add_column('extrinsic')
+    table.add_column('pearson', justify='right')
+    table.add_column('spearman', justify='right')
+    table.add_column('n', justify='right')
+    for row in run_report.correlations:
+        table.add_row(
+            row.intrinsic_metric,
+            row.extrinsic_metric,
+            f'{row.pearson:+.3f}',
+            f'{row.spearman:+.3f}',
+            str(row.observations),
+        )
+    console.print(table)
