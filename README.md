@@ -139,6 +139,11 @@ intrinsic scores carry the candidate `group_id`; dataset items
 declare `metadata.pair_key` naming the graph they exercise. The
 report needs 3+ joined observations per metric pair.
 
+The commands above use the tiny smoke fixtures in `fixtures/`; for a
+richer worked example (a real gold graph plus five injected-risk
+cases at three difficulty tiers) see
+[kgrisk-testdata/snf](../kgrisk-testdata/snf).
+
 ## Development
 
 ```bash
